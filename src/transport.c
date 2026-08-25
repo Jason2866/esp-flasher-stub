@@ -7,7 +7,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <esp-stub-lib/uart.h>
-#include <esp-stub-lib/soc_utils.h>
 #include <esp-stub-lib/usb_serial_jtag.h>
 #include <esp-stub-lib/usb_otg.h>
 #include <esp-stub-lib/clock.h>
@@ -20,17 +19,6 @@
 
 #define USB_INTERRUPT_SOURCE  17
 #define UART_INTERRUPT_SOURCE 5
-
-#ifndef __has_include
-#define __has_include(x) 0
-#endif
-
-#if __has_include(<soc/usb_serial_jtag_reg.h>)
-#include <soc/usb_serial_jtag_reg.h>
-#define HAVE_USB_SERIAL_JTAG_REGS 1
-#else
-#define HAVE_USB_SERIAL_JTAG_REGS 0
-#endif
 
 /* ---- Interrupt handlers -------------------------------------------------- */
 
@@ -90,17 +78,7 @@ static const struct stub_transport_ops s_slip_ops = {
 
 static void usb_serial_jtag_tx_flush(void)
 {
-#if HAVE_USB_SERIAL_JTAG_REGS
-    uint32_t timeout_us = 100000;
-    while ((READ_PERI_REG(USB_SERIAL_JTAG_EP1_CONF_REG) & USB_SERIAL_JTAG_SERIAL_IN_EP_DATA_FREE) == 0 &&
-           timeout_us > 0) {
-        stub_lib_delay_us(10);
-        timeout_us -= 10;
-    }
-    WRITE_PERI_REG(USB_SERIAL_JTAG_EP1_CONF_REG, USB_SERIAL_JTAG_WR_DONE);
-#else
     stub_lib_usb_serial_jtag_tx_flush();
-#endif
 }
 
 /* ---- SDIO transport ops -------------------------------------------------- */

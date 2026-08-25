@@ -54,6 +54,8 @@ struct stub_transport_ops {
     void (*recv_release)(void);
 
     bool (*send_frame)(const void *data, size_t len);
+    bool (*queue_frame)(const void *data, size_t len);
+    void (*flush)(void);
 };
 
 /**

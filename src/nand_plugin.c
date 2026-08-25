@@ -52,12 +52,6 @@
  * bytes are forwarded to the host. */
 #define READ_PAGE_DEBUG_PREVIEW_SIZE 16
 
-/* Host flow control: one in-flight packet at a time.
- * The read_flash loop will not send the next packet until the host ACKs the
- * current one.  Raising this value would increase throughput at the cost of
- * requiring a larger host-side reassembly buffer. */
-static const uint32_t MAX_UNACKED_PACKETS = 1;
-
 /* ---- Plugin-local state ---------------------------------------------------- */
 
 /* NAND write operation state — placed in plugin BSS (zeroed by esptool).
@@ -82,6 +76,7 @@ static struct {
     uint32_t offset;
     uint32_t read_size;
     uint32_t packet_size;
+    uint32_t max_unacked_packets;
 } s_nand_read_state;
 
 /* ---- Internal helpers ------------------------------------------------------ */
@@ -170,6 +165,7 @@ static int s_nand_read_flash_post_process(const struct cmd_ctx *ctx)
     uint32_t offset = s_nand_read_state.offset;
     uint32_t read_size = s_nand_read_state.read_size;
     uint32_t packet_size = s_nand_read_state.packet_size;
+    uint32_t max_unacked_packets = s_nand_read_state.max_unacked_packets;
 
     /* Reuse static buffers in plugin BSS — saves stack */
     static uint8_t page_buf[NAND_PAGE_SIZE] __attribute__((aligned(4)));
@@ -185,6 +181,7 @@ static int s_nand_read_flash_post_process(const struct cmd_ctx *ctx)
     uint32_t sent_packets = 0;
     uint32_t acked_data_size = 0;
     uint32_t acked_packets = 0;
+    uint32_t queued_packets = 0;
     uint32_t current_offset = offset;
     bool read_failed = false;
 
@@ -208,12 +205,17 @@ static int s_nand_read_flash_post_process(const struct cmd_ctx *ctx)
             ctx->transport->recv_release();
         }
 
+        if (queued_packets > 0) {
+            ctx->transport->flush();
+            queued_packets = 0;
+        }
+
         /* Avoid unsigned underflow when computing unacked packet count */
         uint32_t unacked_packets = (sent_packets >= acked_packets) ?
                                    (sent_packets - acked_packets) : 0;
 
-        if (read_size_remaining > 0 &&
-                unacked_packets < MAX_UNACKED_PACKETS) {
+        while (read_size_remaining > 0 &&
+               unacked_packets + queued_packets < max_unacked_packets) {
             uint32_t actual_read_size = read_size_remaining;
             if (actual_read_size > packet_size) {
                 actual_read_size = packet_size;
@@ -233,10 +235,17 @@ static int s_nand_read_flash_post_process(const struct cmd_ctx *ctx)
             }
 
             stub_lib_md5_update(&md5_ctx, send_buf, actual_read_size);
-            ctx->transport->send_frame(send_buf, actual_read_size);
+            if (!ctx->transport->queue_frame(send_buf, actual_read_size)) {
+                return RESPONSE_FAILED_SPI_OP;
+            }
             read_size_remaining -= actual_read_size;
             sent_packets++;
+            queued_packets++;
         }
+    }
+
+    if (queued_packets > 0) {
+        ctx->transport->flush();
     }
 
     uint8_t md5[MD5_DIGEST_SIZE];
@@ -335,6 +344,11 @@ int nand_plugin_read_flash(uint8_t command, const uint8_t *data, uint32_t len, s
     uint32_t read_size = get_le_to_u32(ptr);
     ptr += sizeof(uint32_t);
     uint32_t packet_size = get_le_to_u32(ptr);
+    ptr += sizeof(uint32_t);
+    uint32_t max_unacked_packets = get_le_to_u32(ptr);
+    if (max_unacked_packets == 0) {
+        max_unacked_packets = 1;
+    }
 
     uint32_t page_size = stub_target_nand_get_page_size();
     if (page_size == 0 || page_size != NAND_PAGE_SIZE) {
@@ -352,6 +366,7 @@ int nand_plugin_read_flash(uint8_t command, const uint8_t *data, uint32_t len, s
     s_nand_read_state.offset = offset;
     s_nand_read_state.read_size = read_size;
     s_nand_read_state.packet_size = packet_size;
+    s_nand_read_state.max_unacked_packets = max_unacked_packets;
 
     resp->post_process = s_nand_read_flash_post_process;
     return RESPONSE_SUCCESS;

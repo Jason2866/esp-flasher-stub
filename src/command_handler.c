@@ -769,10 +769,11 @@ static int s_read_flash_post_process(const struct cmd_ctx *ctx)
     uint32_t read_size = get_le_to_u32(ptr);
     ptr += sizeof(read_size);
     uint32_t packet_size = get_le_to_u32(ptr);
-    // Packet contains max in-flight packets, which esptool and other tools set to 64 or higher,
-    // but old stub interpreted this always as 1 due to a bug. When interpreted correctly, esptool
-    // cannot handle the data flow due to the implementation. Setting it to 1 to avoid possible issues.
-    uint32_t max_unacked_packets = 1;
+    ptr += sizeof(packet_size);
+    uint32_t max_unacked_packets = get_le_to_u32(ptr);
+    if (max_unacked_packets == 0) {
+        max_unacked_packets = 1;
+    }
 
     // Flash data buffer needs to be aligned to 4 bytes for the flash read function.
     // 4096 plus 6 bytes for the alignment and the MD5 hash.
@@ -790,6 +791,7 @@ static int s_read_flash_post_process(const struct cmd_ctx *ctx)
     uint32_t sent_packets = 0;
     uint32_t acked_data_size = 0;
     uint32_t acked_packets = 0;
+    uint32_t queued_packets = 0;
 
     struct stub_lib_md5_ctx md5_ctx;
     stub_lib_md5_init(&md5_ctx);
@@ -810,8 +812,17 @@ static int s_read_flash_post_process(const struct cmd_ctx *ctx)
             ctx->transport->recv_release();
         }
 
+        if (queued_packets > 0) {
+            ctx->transport->flush();
+            queued_packets = 0;
+        }
+
+        uint32_t unacked_packets = (sent_packets >= acked_packets) ?
+                                    (sent_packets - acked_packets) : 0;
+
         // If not all data was read and max in-flight packets was not reached, read more data
-        if (read_size_remaining > 0 && sent_packets - acked_packets < max_unacked_packets) {
+        while (read_size_remaining > 0 &&
+               unacked_packets + queued_packets < max_unacked_packets) {
             size_t actual_read_size = MIN(read_size_remaining, packet_size);
 
             // Align offset and size to 4-byte boundaries for flash read
@@ -830,11 +841,18 @@ static int s_read_flash_post_process(const struct cmd_ctx *ctx)
                 actual_data = data;
             }
             stub_lib_md5_update(&md5_ctx, actual_data, actual_read_size);
-            ctx->transport->send_frame(actual_data, actual_read_size);
+            if (!ctx->transport->queue_frame(actual_data, actual_read_size)) {
+                return RESPONSE_FAILED_SPI_OP;
+            }
             offset += actual_read_size;
             read_size_remaining -= actual_read_size;
             sent_packets++;
+            queued_packets++;
+            unacked_packets++;
         }
+    }
+    if (queued_packets > 0) {
+        ctx->transport->flush();
     }
     uint8_t md5[16] __attribute__((aligned(4)));
     stub_lib_md5_final(&md5_ctx, md5);

@@ -84,6 +84,8 @@ static const struct stub_transport_ops s_slip_ops = {
     .recv_poll    = slip_recv_poll,
     .recv_release = frame_buffer_reset,
     .send_frame   = slip_send_frame,
+    .queue_frame  = slip_queue_frame,
+    .flush        = slip_flush,
 };
 
 static void usb_serial_jtag_tx_flush(void)
@@ -155,10 +157,21 @@ static bool sdio_send_frame(const void *data, size_t len)
     return stub_lib_sdio_tx_frame(data, len) == STUB_LIB_OK;
 }
 
+static bool sdio_queue_frame(const void *data, size_t len)
+{
+    return sdio_send_frame(data, len);
+}
+
+static void sdio_flush(void)
+{
+}
+
 static const struct stub_transport_ops s_sdio_ops = {
     .recv_poll    = sdio_recv_poll,
     .recv_release = frame_buffer_reset,
     .send_frame   = sdio_send_frame,
+    .queue_frame  = sdio_queue_frame,
+    .flush        = sdio_flush,
 };
 
 /* ---- Detection & initialisation ------------------------------------------ */

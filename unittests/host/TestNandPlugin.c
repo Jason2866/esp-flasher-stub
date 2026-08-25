@@ -63,12 +63,16 @@ int nand_plugin_write_flash_end(uint8_t command, const uint8_t *data, uint32_t l
 static uint8_t s_captured_frame[CAPTURED_FRAME_MAX];
 static size_t  s_captured_size;
 static int     s_frame_count;
+static int     s_queue_count;
+static int     s_flush_count;
 
 static void reset_capture(void)
 {
     memset(s_captured_frame, 0, sizeof(s_captured_frame));
     s_captured_size = 0;
     s_frame_count   = 0;
+    s_queue_count   = 0;
+    s_flush_count   = 0;
 }
 
 /* Captures only the first frame. */
@@ -80,6 +84,17 @@ static bool fake_transport_send_frame(const void *data, size_t size)
     }
     s_frame_count++;
     return true;
+}
+
+static bool fake_transport_queue_frame(const void *data, size_t size)
+{
+    s_queue_count++;
+    return fake_transport_send_frame(data, size);
+}
+
+static void fake_transport_flush(void)
+{
+    s_flush_count++;
 }
 
 /* ---- Callbacks for nand_plugin_read_flash -------------------------------- */
@@ -113,6 +128,8 @@ static const struct stub_transport_ops s_fake_transport = {
     .recv_poll = fake_transport_recv_poll,
     .recv_release = fake_transport_recv_release,
     .send_frame = fake_transport_send_frame,
+    .queue_frame = fake_transport_queue_frame,
+    .flush = fake_transport_flush,
 };
 
 /* ---- Unity setUp / tearDown --------------------------------------------- */
@@ -552,12 +569,12 @@ void test_read_flash_bad_size(void)
 
 void test_read_flash_success(void)
 {
-    /* offset=0, read_size=2048 (one page), packet_size=2048 */
+    /* offset=0, read_size=4096 (two pages), packet_size=2048, max_inflight=2 */
     uint8_t data[SPI_NAND_READ_FLASH_SIZE] = {
         0x00, 0x00, 0x00, 0x00,   /* offset = 0 */
-        0x00, 0x08, 0x00, 0x00,   /* read_size = 2048 */
+        0x00, 0x10, 0x00, 0x00,   /* read_size = 4096 */
         0x00, 0x08, 0x00, 0x00,   /* packet_size = 2048 */
-        0x00, 0x00, 0x00, 0x00,   /* max_inflight (unused) */
+        0x02, 0x00, 0x00, 0x00,   /* max_inflight = 2 */
     };
 
     stub_target_nand_get_page_size_ExpectAndReturn(2048);
@@ -577,7 +594,7 @@ void test_read_flash_success(void)
      *   - recv_poll: return no frame on call 0 (before packet sent), then a
      *       4-byte buffer with acked_data_size = 2048 from call 1 on, so the
      *       loop exits (acked_data_size >= read_size) */
-    s_read_flash_ack_size = 2048;
+    s_read_flash_ack_size = 4096;
 
     /* MD5 calls */
     stub_lib_md5_init_Ignore();
@@ -593,10 +610,13 @@ void test_read_flash_success(void)
 
     /* Streaming frames:
      *   frame 0: data packet (2048 bytes)
+     *   frame 1: data packet (2048 bytes)
      *   frame 1: MD5 digest (16 bytes)
      * post_process must return RESPONSE_SUCCESS. */
     TEST_ASSERT_EQUAL_INT(RESPONSE_SUCCESS, post_rc);
-    TEST_ASSERT_GREATER_OR_EQUAL(2, s_frame_count);
+    TEST_ASSERT_EQUAL_INT(2, s_queue_count);
+    TEST_ASSERT_EQUAL_INT(1, s_flush_count);
+    TEST_ASSERT_GREATER_OR_EQUAL(3, s_frame_count);
 }
 
 /* ======================================================================== */

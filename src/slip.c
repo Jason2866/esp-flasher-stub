@@ -44,7 +44,7 @@ void slip_set_flush_fn(void (*flush_fn)(void))
     s_flush_fn = flush_fn;
 }
 
-static void slip_flush(void)
+void slip_flush(void)
 {
     if (s_flush_fn) {
         s_flush_fn();
@@ -68,7 +68,7 @@ static void send_escaped_byte(uint8_t byte)
     }
 }
 
-bool slip_send_frame(const void *data, size_t size)
+bool slip_queue_frame(const void *data, size_t size)
 {
     if (!data) {
         return false;
@@ -79,6 +79,14 @@ bool slip_send_frame(const void *data, size_t size)
         send_escaped_byte(buf[i]);
     }
     s_tx_one_char(SLIP_END);
+    return true;
+}
+
+bool slip_send_frame(const void *data, size_t size)
+{
+    if (!slip_queue_frame(data, size)) {
+        return false;
+    }
     slip_flush();
     return true;
 }

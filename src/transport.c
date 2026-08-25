@@ -72,7 +72,14 @@ static const struct stub_transport_ops s_slip_ops = {
     .recv_poll    = slip_recv_poll,
     .recv_release = frame_buffer_reset,
     .send_frame   = slip_send_frame,
+    .queue_frame  = slip_queue_frame,
+    .flush        = slip_flush,
 };
+
+static void usb_serial_jtag_tx_flush(void)
+{
+    stub_lib_usb_serial_jtag_tx_flush();
+}
 
 /* ---- SDIO transport ops -------------------------------------------------- */
 /*
@@ -128,10 +135,21 @@ static bool sdio_send_frame(const void *data, size_t len)
     return stub_lib_sdio_tx_frame(data, len) == STUB_LIB_OK;
 }
 
+static bool sdio_queue_frame(const void *data, size_t len)
+{
+    return sdio_send_frame(data, len);
+}
+
+static void sdio_flush(void)
+{
+}
+
 static const struct stub_transport_ops s_sdio_ops = {
     .recv_poll    = sdio_recv_poll,
     .recv_release = frame_buffer_reset,
     .send_frame   = sdio_send_frame,
+    .queue_frame  = sdio_queue_frame,
+    .flush        = sdio_flush,
 };
 
 /* ---- Detection & initialisation ------------------------------------------ */
@@ -174,7 +192,7 @@ const struct stub_transport_ops *stub_transport_init(int transport)
                                                      usb_serial_jtag_rx_interrupt_handler,
                                                      USB_SERIAL_JTAG_OUT_RECV_PKT_INT_ENA);
         slip_set_tx_fn(stub_lib_usb_serial_jtag_tx_one_char);
-        slip_set_flush_fn(stub_lib_usb_serial_jtag_tx_flush);
+        slip_set_flush_fn(usb_serial_jtag_tx_flush);
         slip_do_rearm();
         return &s_slip_ops;
 

@@ -43,6 +43,22 @@ void slip_set_flush_fn(void (*flush_fn)(void));
 bool slip_send_frame(const void *data, size_t size);
 
 /**
+ * @brief Queue a SLIP-encoded frame without flushing
+ *
+ * Same encoding as slip_send_frame(), but leaves flushing to the caller.
+ *
+ * @param data Pointer to payload
+ * @param size Payload length in bytes
+ * @return true on success, false if data is NULL
+ */
+bool slip_queue_frame(const void *data, size_t size);
+
+/**
+ * @brief Flush any queued SLIP TX data
+ */
+void slip_flush(void);
+
+/**
  * @brief Feed one received byte into the SLIP decoder
  *
  * Call this from the transport RX interrupt for each received byte.

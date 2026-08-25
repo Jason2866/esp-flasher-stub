@@ -59,7 +59,7 @@ All NAND opcodes (`0xD5–0xDE`) are dispatched through the FPT. The handler sig
 
 ### `0xD8` — `SPI_NAND_READ_FLASH`
 
-**Request payload**: 4 × LE32: `offset`, `read_size`, `packet_size`, `max_inflight` (last field is informational; the stub enforces its own flow-control window of 1).
+**Request payload**: 4 × LE32: `offset`, `read_size`, `packet_size`, `max_inflight` (the stub batches up to this many in-flight data packets before waiting for ACKs; zero falls back to 1).
 
 **Response**: initial `RESPONSE_SUCCESS` frame, then streamed data packets of `packet_size` bytes each, followed by a 16-byte MD5 digest frame. If a NAND read error occurs mid-stream, the stub continues sending zero-filled packets to satisfy the expected byte count and deliberately corrupts the final MD5 frame (each byte XORed with `0xFF`), which surfaces as a verification failure on the host.
 
